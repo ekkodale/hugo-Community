@@ -1,0 +1,10 @@
+# Files/dirs the Airflow DAG processor must NOT scan for DAG definitions.
+# These are shared LIBRARY packages imported by the *_pipeline.py DAG files, not
+# DAGs themselves. Scanning them wastes a parser slot and — because they import
+# heavy deps (docling, qdrant, litellm) — can exceed dag_file_processor_timeout,
+# killing the processor and making DAGs flap out of the UI.
+# (.airflowignore uses regex patterns by default, matched against paths relative
+# to the dags folder.)
+modules/
+shared/
+__pycache__/

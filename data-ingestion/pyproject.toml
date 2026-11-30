@@ -1,0 +1,65 @@
+[project]
+name = "hugo-data-ingestion"
+version = "0.1.0"
+description = "Data ingestion pipelines for hugo using Apache Airflow"
+requires-python = ">=3.11"
+license = { text = "Apache-2.0" }
+authors = [{ name = "hugo" }]
+
+dependencies = [
+    "apache-airflow>=3.1.7",
+    "pydantic>=2.10.0",
+    "pydantic-settings>=2.6.0",
+    "httpx>=0.27.0",
+    "qdrant-client>=1.16.2",
+    # Aligned with docling-serve v1.21.0 (emits DoclingDocument schema 1.10.0).
+    # docling-core <2.45 (schema 1.9.0) cannot parse the server response -> ValidationError.
+    "docling>=2.88.0,<3.0.0",
+    "docling-core[chunking]>=2.45.0",
+    "tiktoken>=0.12.0",
+    "psycopg2-binary>=2.9.11",
+    "asyncpg>=0.31.0",
+    "ruff>=0.15.0",
+    "pytest>=9.0.2",
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "python-multipart>=0.0.18",
+    "types-requests>=2.32.4.20260324",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+    "pytest-asyncio>=0.24.0",
+    "ruff>=0.14.13",
+    "mypy>=1.19.1",
+    "python-dotenv>=1.0.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/data_ingestion"]
+
+[tool.ruff]
+line-length = 88
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["F", "UP", "B", "SIM"]
+ignore = ["E501"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+pythonpath = ["src/data_ingestion/dags"]
+testpaths = ["tests"]
+
+[tool.pyright]
+# Airflow does not ship type stubs; relax checking for DAG files
+reportUnknownMemberType = false
+reportUnknownArgumentType = false
+reportUnknownVariableType = false
+reportMissingTypeStubs = false
+

@@ -1,0 +1,950 @@
+name: hugo-community
+networks:
+  hugo-network:
+    driver: bridge
+  internal:
+    driver: bridge
+
+volumes:
+  open-webui-data:
+    driver: local
+  litellm-postgres-data:
+    driver: local
+  langfuse-postgres-data:
+    driver: local
+  langfuse-clickhouse-data:
+    driver: local
+  langfuse-redis-data:
+    driver: local
+  qdrant-data:
+    driver: local
+  hf-reranking-data:
+    driver: local
+  hf-embedding-data:
+    driver: local
+  postgres-data:
+    driver: local
+  redis-data:
+    driver: local
+  n8n-data:
+    driver: local
+  seaweedfs-data:
+    driver: local
+  bookstack-data:
+    driver: local
+  bookstack-db-data:
+    driver: local
+  open-terminal-home-data:
+    driver: local
+services:
+  ##############################
+  # Open WebUI - Main Application
+  ##############################
+  openwebui:
+    image: ghcr.io/open-webui/open-webui:${OPENWEBUI_IMAGE_TAG:-v0.9.6}
+    # image: ghcr.io/open-webui/open-webui:cuda # Use this if you wish to use the cuda version to run reranking models and transcription models on an nvidia gpu.
+    container_name: ${COMPANY_NAME:-local}-openwebui
+    restart: always
+    ports:
+      - "${OPENWEBUI_PORT:-3000}:8080"
+    depends_on:
+      qdrant:
+        condition: service_started
+      docling:
+        condition: service_started
+      postgres:
+        condition: service_healthy
+      litellm:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      seaweedfs-init:
+        condition: service_completed_successfully
+    networks:
+      - hugo-network
+    volumes:
+      - open-webui-data:/app/backend/data
+
+    environment:
+      # Basic configuration
+      - ENV=${ENV:-production}
+      - WEBUI_NAME=${WEBUI_NAME:-hugo}
+      - WEBUI_URL=${WEBUI_URL:-http://localhost:${OPENWEBUI_PORT:-3000}}
+      - CORS_ALLOW_ORIGIN=${CORS_ALLOW_ORIGIN:-${WEBUI_URL:-http://localhost:${OPENWEBUI_PORT:-3000}}}
+      - CUSTOM_NAME=${CUSTOM_NAME:-hugo}
+      - USE_CUDA_DOCKER=${USE_CUDA_DOCKER:-False}
+      - ENABLE_OPENAI_API=${ENABLE_OPENAI_API:-True}
+      # API endpoint: LiteLLM proxy
+      - OPENAI_API_BASE_URLS=${OPENAI_API_BASE_URLS:-http://${COMPANY_NAME:-local}-litellm:${LITELLM_PORT:-4000}/v1}
+      - OPENAI_API_KEYS=${OPENAI_API_KEYS:-${LITELLM_MASTER_KEY}}
+      - ENABLE_OLLAMA_API=${ENABLE_OLLAMA_API:-False}
+      - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://ollama:11434}
+      - ENABLE_EVALUATION_ARENA_MODELS=${ENABLE_EVALUATION_ARENA_MODELS:-False}
+
+      # RAG reranking configuration
+      - ENABLE_RAG_RELEVANCE_RERANKING=true
+      - RAG_RERANKER_ENGINE=${RAG_RERANKER_ENGINE:-}
+      - RAG_RERANKER_MODEL=${HF_RERANKING_MODEL:-BAAI/bge-reranker-v2-m3}
+      - RAG_RERANKER_ENDPOINT=${RAG_RERANKER_ENDPOINT:-}
+      - RAG_RERANKER_API_KEY=${RAG_OPENAI_API_KEY}
+      - RAG_TOP_K_RERANKER=${RAG_TOP_K_RERANKER:-5}
+      - RAG_RERANKER_SCORE_THRESHOLD=${RAG_RERANKER_SCORE_THRESHOLD:-0.3}
+
+      # Document Processing Configuration - Using Docling
+      - CONTENT_EXTRACTION_ENGINE=docling
+      - DOCLING_SERVER_URL=http://${COMPANY_NAME:-local}-docling:5001
+      - DOCLING_API_KEY=${DOCLING_API_KEY:-}
+      - DOCLING_PARAMS=${DOCLING_PARAMS:-}
+
+      # File processing settings
+      - RAG_ALLOWED_FILE_EXTENSIONS=${RAG_ALLOWED_FILE_EXTENSIONS:-pdf,docx,txt,md,csv,xlsx,pptx}
+      - CHUNK_SIZE=${CHUNK_SIZE:-1000}
+      - CHUNK_OVERLAP=${CHUNK_OVERLAP:-200}
+      - CHUNK_MIN_SIZE_TARGET=${CHUNK_MIN_SIZE_TARGET:-200}
+      - RAG_EMBEDDING_BATCH_SIZE=${RAG_EMBEDDING_BATCH_SIZE:-16}
+
+      # RAG (Retrieval-Augmented Generation) Configuration
+      - RAG_EMBEDDING_ENGINE=${RAG_EMBEDDING_ENGINE:-openai}
+      - RAG_EMBEDDING_MODEL=${RAG_EMBEDDING_MODEL:-huggingface/Qwen/Qwen3-Embedding-0.6B}
+      - ENABLE_RAG_HYBRID_SEARCH=${ENABLE_RAG_HYBRID_SEARCH:-true}
+      - RAG_TOP_K=${RAG_TOP_K:-10}
+      - RAG_RELEVANCE_THRESHOLD=${RAG_RELEVANCE_THRESHOLD:-0.2}
+      - RAG_TEXT_SPLITTER=${RAG_TEXT_SPLITTER:-token}
+      - ENABLE_MARKDOWN_HEADER_TEXT_SPLITTER=${ENABLE_MARKDOWN_HEADER_TEXT_SPLITTER:-true}
+      - TIKTOKEN_ENCODING_NAME=${TIKTOKEN_ENCODING_NAME:-cl100k_base}
+      - RAG_OPENAI_API_BASE_URL=${RAG_OPENAI_API_BASE_URL:-http://${COMPANY_NAME:-local}-litellm:4000/v1}
+      - RAG_OPENAI_API_KEY=${RAG_OPENAI_API_KEY}
+
+      # Authentication
+      - ENABLE_SIGNUP=${ENABLE_SIGNUP:-False}
+      - DEFAULT_USER_ROLE=${DEFAULT_USER_ROLE:-pending}
+      - WEBUI_SECRET_KEY=${WEBUI_SECRET_KEY}
+
+      # Disable unnecessary features for production
+      - ENABLE_ADMIN_EXPORT=${ENABLE_ADMIN_EXPORT:-False}
+      - ENABLE_ADMIN_CHAT_ACCESS=${ENABLE_ADMIN_CHAT_ACCESS:-False}
+
+      # Open Terminal Integration (seeds DB on first deploy; DB value takes precedence after)
+      - 'TERMINAL_SERVER_CONNECTIONS=[{"name": "Open Terminal", "id": "open_terminal","url":"http://${COMPANY_NAME:-local}-hugo-open-terminal:8000","key":"${OPEN_TERMINAL_API_KEY}"}]'
+
+      # User Permissions
+      - USER_PERMISSIONS_CHAT_CALL=${USER_PERMISSIONS_CHAT_CALL:-False}
+      - USER_PERMISSIONS_WORKSPACE_MODELS_ACCESS=${USER_PERMISSIONS_WORKSPACE_MODELS_ACCESS:-True}
+      - USER_PERMISSIONS_WORKSPACE_KNOWLEDGE_ACCESS=${USER_PERMISSIONS_WORKSPACE_KNOWLEDGE_ACCESS:-True}
+      - USER_PERMISSIONS_WORKSPACE_PROMPTS_ACCESS=${USER_PERMISSIONS_WORKSPACE_PROMPTS_ACCESS:-True}
+
+      # SSO
+      - ENABLE_OAUTH_SIGNUP=${ENABLE_OAUTH_SIGNUP}
+      - OAUTH_CLIENT_ID=${OAUTH_CLIENT_ID}
+      - OAUTH_CLIENT_SECRET=${OAUTH_CLIENT_SECRET}
+      - OPENID_PROVIDER_URL=${OPENID_PROVIDER_URL}
+      - OPENID_REDIRECT_URI=${OPENID_REDIRECT_URI}
+      # Map Keycloak group membership onto OWUI roles so admins are provisioned on login.
+      - ENABLE_OAUTH_ROLE_MANAGEMENT=${ENABLE_OAUTH_ROLE_MANAGEMENT:-true}
+      - OAUTH_ROLES_CLAIM=${OAUTH_ROLES_CLAIM:-groups}
+      - OAUTH_ALLOWED_ROLES=${OAUTH_ALLOWED_ROLES:-user,admin,Admin}
+      - OAUTH_ADMIN_ROLES=${OAUTH_ADMIN_ROLES:-Admin}
+
+      # Qdrant Configuration
+      - VECTOR_DB=qdrant
+      - QDRANT_URL=${QDRANT_URL:-http://${COMPANY_NAME:-local}-openwebui-qdrant:6333}
+      - QDRANT_URI=${QDRANT_URL:-http://${COMPANY_NAME:-local}-openwebui-qdrant:6333}
+      - QDRANT_API_KEY=${QDRANT_API_KEY:-}
+      - QDRANT_COLLECTION_PREFIX=${QDRANT_COLLECTION_PREFIX:-openwebui}
+
+      # PostgreSQL Database Configuration
+      - DATABASE_TYPE=postgresql
+      - DATABASE_USER=${POSTGRES_USER:-openwebui}
+      - DATABASE_PASSWORD=${POSTGRES_PASSWORD}
+      - DATABASE_NAME=${POSTGRES_DB:-openwebui}
+      - DATABASE_HOST=${POSTGRES_HOST:-${COMPANY_NAME:-local}-openwebui-postgres}
+      - DATABASE_PORT=5432
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-openwebui}:${POSTGRES_PASSWORD}@${COMPANY_NAME:-local}-openwebui-postgres:5432/${POSTGRES_DB:-openwebui}
+      - DATABASE_POOL_SIZE=${DATABASE_POOL_SIZE:-10}
+      - DATABASE_POOL_MAX_OVERFLOW=${DATABASE_POOL_MAX_OVERFLOW:-20}
+      - DATABASE_POOL_TIMEOUT=${DATABASE_POOL_TIMEOUT:-30}
+      - DATABASE_POOL_RECYCLE=${DATABASE_POOL_RECYCLE:-3600}
+
+      # Redis Configuration for caching and session management
+      - REDIS_URL=redis://:${REDIS_PASSWORD}@${COMPANY_NAME:-local}-openwebui-redis:6379/0
+      - WEBSOCKET_REDIS_URL=redis://:${REDIS_PASSWORD}@${COMPANY_NAME:-local}-openwebui-redis:6379/1
+      - REDIS_KEY_PREFIX=${REDIS_KEY_PREFIX:-openwebui}
+      - ENABLE_WEBSOCKET_SUPPORT=true
+      - WEBSOCKET_MANAGER=redis
+
+      # S3 Storage Configuration
+      - STORAGE_PROVIDER=s3
+      - S3_ACCESS_KEY_ID=openwebui
+      - S3_SECRET_ACCESS_KEY=${S3_SECRET_ACCESS_KEY}
+      - S3_BUCKET_NAME=openwebui-files
+      - S3_ENDPOINT_URL=http://${COMPANY_NAME:-local}-openwebui-seaweedfs:8333
+      - S3_ADDRESSING_STYLE=path
+      - S3_REGION_NAME=${S3_REGION_NAME:-eu-west-1}
+      - S3_USE_ACCELERATE_ENDPOINT=false
+      - S3_ENABLE_TAGGING=false
+    env_file:
+      - .env.base
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    # Uncomment if you have NVIDIA GPUs available
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: all
+    #           capabilities: [gpu]
+
+  ###############################################################
+  # Infrastructure Services
+  ###############################################################
+  ##############################
+  # LiteLLM - AI Gateway/Proxy
+  ##############################
+
+  # PostgreSQL Database for LiteLLM
+  litellm-db:
+    image: postgres:17
+    container_name: ${COMPANY_NAME:-local}-litellm-db
+    restart: always
+    environment:
+      - POSTGRES_DB=${LITELLM_DB_NAME:-litellm}
+      - POSTGRES_USER=${LITELLM_DB_USER:-litellm}
+      - POSTGRES_PASSWORD=${LITELLM_DB_PASSWORD}
+    volumes:
+      - litellm-postgres-data:/var/lib/postgresql/data
+    networks:
+      - hugo-network
+    env_file:
+      - .env.base
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${LITELLM_DB_USER:-litellm} && psql -U ${LITELLM_DB_USER:-litellm} -d ${LITELLM_DB_NAME:-litellm} -c 'SELECT 1' > /dev/null 2>&1",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+  # LiteLLM - AI Gateway/Proxy
+  litellm:
+    image: ghcr.io/berriai/litellm:${LITELLM_IMAGE_TAG:-v1.81.3-stable}
+    container_name: ${COMPANY_NAME:-local}-litellm
+    restart: unless-stopped
+    ports:
+      - "${LITELLM_PORT:-4000}:4000"
+    networks:
+      - hugo-network
+      - internal
+    volumes:
+      - ./config/litellm-config.yaml:/app/config.yaml
+      # - ./config/litellm-config-hf-embedding.yaml:/app/config.yaml
+    command:
+      - "--config"
+      - "/app/config.yaml"
+
+    environment:
+      - LITELLM_MASTER_KEY=${LITELLM_MASTER_KEY}
+      - LITELLM_SALT_KEY=${LITELLM_SALT_KEY}
+      - DATABASE_URL=${LITELLM_DATABASE_URL}
+      - STORE_MODEL_IN_DB=True
+      - SET_VERBOSE=True
+      - LANGFUSE_PUBLIC_KEY=${LANGFUSE_PUBLIC_KEY}
+      - LANGFUSE_SECRET_KEY=${LANGFUSE_SECRET_KEY}
+      - LANGFUSE_HOST=http://${COMPANY_NAME:-local}-langfuse:3000
+    depends_on:
+      litellm-db:
+        condition: service_healthy
+      langfuse:
+        condition: service_started
+    env_file:
+      - .env.base
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://localhost:4000/health/readiness', timeout=60)",
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+  ##############################
+  # Keycloak - Identity and Access Management
+  ##############################
+  keycloak:
+    image: quay.io/keycloak/keycloak:24.0
+    container_name: ${COMPANY_NAME:-local}-keycloak
+    environment:
+      - KEYCLOAK_ADMIN=${KEYCLOAK_ADMIN:-admin}
+      - KEYCLOAK_ADMIN_PASSWORD=${KEYCLOAK_ADMIN_PASSWORD:?KEYCLOAK_ADMIN_PASSWORD must be set (no default)}
+      - KC_HEALTH_ENABLED=true
+      - KC_LOG_LEVEL=info
+      - KC_HOSTNAME=${KEYCLOAK_DOMAIN:-keycloak}
+      - KC_HOSTNAME_STRICT=false
+      - KC_PROXY=none
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "bash",
+          "-c",
+          "exec 3<>/dev/tcp/localhost/7080 && printf 'GET /health/ready HTTP/1.1\r\nHost: keycloak\r\nConnection: close\r\n\r\n' >&3 && grep -q UP <&3",
+        ]
+      interval: 15s
+      timeout: 2s
+      retries: 15
+    command:
+      [
+        "start-dev",
+        "--http-port",
+        "7080",
+        "--https-port",
+        "7443",
+        "--import-realm",
+      ]
+    volumes: # Ignore if you don't have realm-export.json to migrate data
+      - ./keycloak/realm-export.json/realm-export.json:/opt/keycloak/data/import/realm-export.json
+    ports:
+      - "${KEYCLOAK_PORT_HTTP:-7080}:7080"
+      - "${KEYCLOAK_PORT_HTTPS:-7443}:7443"
+    networks:
+      - hugo-network
+    env_file:
+      - .env.base
+    depends_on:
+      - litellm
+      - openwebui
+
+    ##############################
+    # Langfuse - Observability Platform
+    ##############################
+  langfuse-db:
+    image: postgres:17-alpine
+    container_name: ${COMPANY_NAME:-local}-langfuse-db
+    restart: unless-stopped
+    networks:
+      - hugo-network
+    volumes:
+      - langfuse-postgres-data:/var/lib/postgresql/data
+    environment:
+      - POSTGRES_DB=${LANGFUSE_DB_NAME:-langfuse}
+      - POSTGRES_USER=${LANGFUSE_DB_USER:-langfuse}
+      - POSTGRES_PASSWORD=${LANGFUSE_DB_PASSWORD}
+      - TZ=UTC
+      - PGTZ=UTC
+    env_file:
+      - .env.base
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${LANGFUSE_DB_USER:-langfuse} && psql -U ${LANGFUSE_DB_USER:-langfuse} -d ${LANGFUSE_DB_NAME:-langfuse} -c 'SELECT 1' > /dev/null 2>&1",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+
+  # ClickHouse Database for Langfuse (required for v3)
+  langfuse-clickhouse:
+    image: clickhouse/clickhouse-server:${LANGFUSE_CLICKHOUSE_IMAGE_TAG:-24}
+    container_name: ${COMPANY_NAME:-local}-langfuse-clickhouse
+    restart: unless-stopped
+    user: "101:101"
+    networks:
+      - hugo-network
+    volumes:
+      - langfuse-clickhouse-data:/var/lib/clickhouse
+      - ./config/clickhouse-config.xml:/etc/clickhouse-server/config.d/listen.xml:ro
+    environment:
+      - CLICKHOUSE_DB=default
+      - CLICKHOUSE_USER=${LANGFUSE_CLICKHOUSE_USER:-clickhouse}
+      - CLICKHOUSE_PASSWORD=${LANGFUSE_CLICKHOUSE_PASSWORD}
+    env_file:
+      - .env.base
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "wget --no-verbose --tries=1 --spider http://localhost:8123/ping || exit 1",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  # Redis for Langfuse (required for v3 - queue and cache)
+  langfuse-redis:
+    image: redis:7-alpine
+    container_name: ${COMPANY_NAME:-local}-langfuse-redis
+    restart: unless-stopped
+    networks:
+      - hugo-network
+    volumes:
+      - langfuse-redis-data:/data
+    command: >
+      --requirepass ${LANGFUSE_REDIS_AUTH:-langfuseredis}
+      --maxmemory-policy noeviction
+    env_file:
+      - .env.base
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "redis-cli",
+          "-a",
+          "${LANGFUSE_REDIS_AUTH:-langfuseredis}",
+          "ping",
+        ]
+      interval: 3s
+      timeout: 10s
+      retries: 10
+
+  # Langfuse Worker (required for v3 - async event processing)
+  langfuse-worker:
+    image: langfuse/langfuse-worker:${LANGFUSE_IMAGE_TAG:-3}
+    container_name: ${COMPANY_NAME:-local}-langfuse-worker
+    restart: unless-stopped
+    networks:
+      - hugo-network
+    depends_on:
+      langfuse-db:
+        condition: service_healthy
+      langfuse-clickhouse:
+        condition: service_healthy
+      langfuse-redis:
+        condition: service_healthy
+      seaweedfs-init:
+        condition: service_completed_successfully
+    environment: &langfuse-env # Database Configuration (PostgreSQL)
+      - DATABASE_URL=postgresql://${LANGFUSE_DB_USER:-langfuse}:${LANGFUSE_DB_PASSWORD}@${COMPANY_NAME:-local}-langfuse-db:5432/${LANGFUSE_DB_NAME:-langfuse}
+
+      # ClickHouse Configuration
+      - CLICKHOUSE_URL=http://${COMPANY_NAME:-local}-langfuse-clickhouse:8123
+      - CLICKHOUSE_USER=${LANGFUSE_CLICKHOUSE_USER:-clickhouse}
+      - CLICKHOUSE_PASSWORD=${LANGFUSE_CLICKHOUSE_PASSWORD}
+      - CLICKHOUSE_CLUSTER_ENABLED=false
+      - CLICKHOUSE_MIGRATION_URL=clickhouse://${COMPANY_NAME:-local}-langfuse-clickhouse:9000
+
+      # Redis Configuration
+      - REDIS_HOST=${COMPANY_NAME:-local}-langfuse-redis
+      - REDIS_PORT=6379
+      - REDIS_AUTH=${LANGFUSE_REDIS_AUTH:-langfuseredis}
+      - REDIS_TLS_ENABLED=false
+
+      # S3 configuration for event storage
+      - LANGFUSE_S3_EVENT_UPLOAD_BUCKET=langfuse
+      - LANGFUSE_S3_EVENT_UPLOAD_REGION=auto
+      - LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID=langfuse
+      - LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY=${LANGFUSE_S3_SECRET_ACCESS_KEY}
+      - LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT=http://${COMPANY_NAME:-local}-openwebui-seaweedfs:8333
+      - LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE=true
+      - LANGFUSE_S3_EVENT_UPLOAD_PREFIX=events/
+
+      # S3 configuration for media storage
+      - LANGFUSE_S3_MEDIA_UPLOAD_BUCKET=langfuse
+      - LANGFUSE_S3_MEDIA_UPLOAD_REGION=auto
+      - LANGFUSE_S3_MEDIA_UPLOAD_ACCESS_KEY_ID=langfuse
+      - LANGFUSE_S3_MEDIA_UPLOAD_SECRET_ACCESS_KEY=${LANGFUSE_S3_SECRET_ACCESS_KEY}
+      - LANGFUSE_S3_MEDIA_UPLOAD_ENDPOINT=http://${COMPANY_NAME:-local}-openwebui-seaweedfs:8333
+      - LANGFUSE_S3_MEDIA_UPLOAD_FORCE_PATH_STYLE=true
+      - LANGFUSE_S3_MEDIA_UPLOAD_PREFIX=media/
+
+      # Authentication & Security
+      - NEXTAUTH_URL=${LANGFUSE_URL:-http://localhost:${LANGFUSE_PORT:-3001}}
+      - SALT=${LANGFUSE_SALT}
+      - ENCRYPTION_KEY=${LANGFUSE_ENCRYPTION_KEY}
+
+      # Telemetry
+      - TELEMETRY_ENABLED=${LANGFUSE_TELEMETRY_ENABLED:-false}
+      - LANGFUSE_ENABLE_EXPERIMENTAL_FEATURES=${LANGFUSE_ENABLE_EXPERIMENTAL_FEATURES:-true}
+    env_file:
+      - .env.base
+
+  # Langfuse Web Server
+  langfuse:
+    image: langfuse/langfuse:${LANGFUSE_IMAGE_TAG:-3}
+    container_name: ${COMPANY_NAME:-local}-langfuse
+    restart: unless-stopped
+    networks:
+      - hugo-network
+    ports:
+      - "${LANGFUSE_PORT:-3001}:3000"
+    depends_on:
+      langfuse-db:
+        condition: service_healthy
+      langfuse-clickhouse:
+        condition: service_healthy
+      langfuse-redis:
+        condition: service_healthy
+      seaweedfs-init:
+        condition: service_completed_successfully
+    environment:
+      - HOSTNAME=0.0.0.0
+      # Database Configuration (PostgreSQL)
+      - DATABASE_URL=postgresql://${LANGFUSE_DB_USER:-langfuse}:${LANGFUSE_DB_PASSWORD}@${COMPANY_NAME:-local}-langfuse-db:5432/${LANGFUSE_DB_NAME:-langfuse}
+
+      # ClickHouse Configuration
+      - CLICKHOUSE_URL=http://${COMPANY_NAME:-local}-langfuse-clickhouse:8123
+      - CLICKHOUSE_USER=${LANGFUSE_CLICKHOUSE_USER:-clickhouse}
+      - CLICKHOUSE_PASSWORD=${LANGFUSE_CLICKHOUSE_PASSWORD}
+      - CLICKHOUSE_CLUSTER_ENABLED=false
+      - CLICKHOUSE_MIGRATION_URL=clickhouse://${COMPANY_NAME:-local}-langfuse-clickhouse:9000
+
+      # Redis Configuration
+      - REDIS_HOST=${COMPANY_NAME:-local}-langfuse-redis
+      - REDIS_PORT=6379
+      - REDIS_AUTH=${LANGFUSE_REDIS_AUTH:-langfuseredis}
+      - REDIS_TLS_ENABLED=false
+
+      # S3 configuration for event storage
+      - LANGFUSE_S3_EVENT_UPLOAD_BUCKET=langfuse
+      - LANGFUSE_S3_EVENT_UPLOAD_REGION=auto
+      - LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID=langfuse
+      - LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY=${LANGFUSE_S3_SECRET_ACCESS_KEY}
+      - LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT=http://${COMPANY_NAME:-local}-openwebui-seaweedfs:8333
+      - LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE=true
+      - LANGFUSE_S3_EVENT_UPLOAD_PREFIX=events/
+
+      # S3 configuration for media storage
+      - LANGFUSE_S3_MEDIA_UPLOAD_BUCKET=langfuse
+      - LANGFUSE_S3_MEDIA_UPLOAD_REGION=auto
+      - LANGFUSE_S3_MEDIA_UPLOAD_ACCESS_KEY_ID=langfuse
+      - LANGFUSE_S3_MEDIA_UPLOAD_SECRET_ACCESS_KEY=${LANGFUSE_S3_SECRET_ACCESS_KEY}
+      - LANGFUSE_S3_MEDIA_UPLOAD_ENDPOINT=http://${COMPANY_NAME:-local}-openwebui-seaweedfs:8333
+      - LANGFUSE_S3_MEDIA_UPLOAD_FORCE_PATH_STYLE=true
+      - LANGFUSE_S3_MEDIA_UPLOAD_PREFIX=media/
+
+      # Authentication & Security
+      - NEXTAUTH_URL=${LANGFUSE_URL:-http://localhost:${LANGFUSE_PORT:-3001}}
+      - NEXTAUTH_SECRET=${LANGFUSE_NEXTAUTH_SECRET}
+      - SALT=${LANGFUSE_SALT}
+      - ENCRYPTION_KEY=${LANGFUSE_ENCRYPTION_KEY}
+      - AUTH_DISABLE_SIGNUP=${LANGFUSE_AUTH_DISABLE_SIGNUP:-false}
+
+      # Telemetry
+      - TELEMETRY_ENABLED=${LANGFUSE_TELEMETRY_ENABLED:-false}
+      - LANGFUSE_ENABLE_EXPERIMENTAL_FEATURES=${LANGFUSE_ENABLE_EXPERIMENTAL_FEATURES:-true}
+      # API Keys for outbound integrations
+      - LANGFUSE_SECRET_KEY=${LANGFUSE_SECRET_KEY}
+      - LANGFUSE_PUBLIC_KEY=${LANGFUSE_PUBLIC_KEY}
+      - LANGFUSE_BASE_URL=${LANGFUSE_BASE_URL:-http://localhost:${LANGFUSE_PORT:-3001}}
+      - LANGFUSE_OTEL_AUTH_HEADER=${LANGFUSE_OTEL_AUTH_HEADER:-}
+    env_file:
+      - .env.base
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "wget --no-verbose --tries=1 -O /dev/null http://127.0.0.1:3000/api/public/health || exit 1",
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+
+  # OpenTelemetry Collector for trace ingestion
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:${OTEL_COLLECTOR_IMAGE_TAG:-0.96.0}
+    container_name: ${COMPANY_NAME:-local}-otel-collector
+    restart: unless-stopped
+    networks:
+      - hugo-network
+    ports:
+      - "${OTEL_GRPC_PORT:-4317}:4317" # OTLP gRPC receiver
+      - "${OTEL_HTTP_PORT:-4318}:4318" # OTLP HTTP receiver
+      - "${OTEL_HEALTH_PORT:-13133}:13133" # Health check
+    volumes:
+      - ./config/otel-collector-config.yaml:/etc/otelcol-contrib/config.yaml:ro
+    environment:
+      - LANGFUSE_OTEL_ENDPOINT=http://${COMPANY_NAME:-local}-langfuse:3000/api/public/otel
+      - LANGFUSE_OTEL_AUTH_HEADER=${LANGFUSE_OTEL_AUTH_HEADER:-}
+      - OTEL_RESOURCE_ENVIRONMENT=${OTEL_RESOURCE_ENVIRONMENT:-local}
+    env_file:
+      - .env.base
+    depends_on:
+      langfuse:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "/otelcol-contrib", "--version"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  ###############################################################
+  # Qdrant Vector Database
+  ###############################################################
+  qdrant:
+    image: qdrant/qdrant:${QDRANT_IMAGE_TAG:-v1.14.1}
+    container_name: ${COMPANY_NAME:-local}-openwebui-qdrant
+    restart: unless-stopped
+    networks:
+      - hugo-network
+    volumes:
+      - qdrant-data:/qdrant/storage
+    ports:
+      - "${QDRANT_PORT:-6333}:6333"
+    environment:
+      #   - QDRANT__LOG_LEVEL=${QDRANT_LOG_LEVEL:-INFO}
+      #   - QDRANT__STORAGE__PERFORMANCE__MAX_SEARCH_THREADS=${QDRANT_MAX_SEARCH_THREADS:-0}
+      #   - QDRANT__STORAGE__PERFORMANCE__MAX_OPTIMIZATION_THREADS=${QDRANT_MAX_OPTIMIZATION_THREADS:-1}
+      - QDRANT__SERVICE__API_KEY=${QDRANT_API_KEY}
+    env_file:
+      - .env.base
+    healthcheck:
+      test:
+        ["CMD-SHELL", "timeout 5 bash -c '</dev/tcp/localhost/6333' || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+  ###############################################################
+  # Document Processing Services
+  ###############################################################
+  docling:
+    image: ghcr.io/docling-project/docling-serve:${DOCLING_IMAGE_TAG:-v1.21.0}
+    container_name: ${COMPANY_NAME:-local}-docling
+    ports:
+      - "${DOCLING_PORT:-5001}:5001"
+    environment:
+      - UVICORN_HOST=0.0.0.0
+      - UVICORN_PORT=5001
+      - UVICORN_WORKERS=1
+      - DOCLING_SERVE_MAX_SYNC_WAIT=${DOCLING_SERVE_MAX_SYNC_WAIT:-600}
+      - DOCLING_SERVE_LOG_LEVEL=${DOCLING_SERVE_LOG_LEVEL:-INFO}
+      - DOCLING_SERVE_ENABLE_UI=${DOCLING_SERVE_ENABLE_UI:-false}
+      - DOCLING_NUM_THREADS=${DOCLING_NUM_THREADS:-4}
+      - DOCLING_DEVICE=${DOCLING_DEVICE:-cpu}
+      - DOCLING_PARAMS=${DOCLING_PARAMS:-}
+      - DOCLING_SERVE_ENG_LOC_NUM_WORKERS=${DOCLING_SERVE_ENG_LOC_NUM_WORKERS:-1}
+      - NVIDIA_VISIBLE_DEVICES=${NVIDIA_VISIBLE_DEVICES:-all}
+      - RAPIDOCR_ORT_PROVIDERS=${RAPIDOCR_ORT_PROVIDERS:-CUDAExecutionProvider,CPUExecutionProvider}
+      - DOCLING_SERVE_ENABLE_REMOTE_SERVICES=${DOCLING_SERVE_ENABLE_REMOTE_SERVICES:-true}
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://localhost:5001/health', timeout=5)",
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 120s
+    restart: unless-stopped
+    networks:
+      - hugo-network
+
+  #################################################################
+  # Hugging Face Reranking Inference & Embedding Service
+  #################################################################
+  hf-reranking-inference:
+    profiles: ["local-models"]
+    image: ghcr.io/huggingface/text-embeddings-inference:${HF_TEI_RERANKING_IMAGE_VERSION:-1.8}
+    container_name: ${COMPANY_NAME:-local}-hf-reranking-inference
+    restart: unless-stopped
+    pull_policy: always
+    networks:
+      - hugo-network
+    volumes:
+      - ./models/hf_reranking:/data
+    ports:
+      - "${HF_RERANKING_PORT:-8082}:80"
+    command: --model-id ${HF_RERANKING_MODEL:-BAAI/bge-reranker-v2-m3} --max-batch-tokens 8192
+    environment:
+      - HF_HOME=/data
+
+  hf-embedding-inference:
+    profiles: ["local-models"]
+    image: ghcr.io/huggingface/text-embeddings-inference:${HF_TEI_EMBEDDING_IMAGE_VERSION:-1.8}
+    container_name: ${COMPANY_NAME:-local}-hf-embedding-inference
+    restart: unless-stopped
+    pull_policy: always
+    networks:
+      - hugo-network
+    volumes:
+      - ./models/hf_embedding:/data
+    ports:
+      - "${HF_EMBEDDING_PORT:-8083}:80"
+    command: --model-id ${HF_EMBEDDING_MODEL:-Qwen/Qwen3-Embedding-0.6B} --dtype float16 --max-batch-tokens 32768
+    environment:
+      - HF_HOME=/data
+
+  #################################################################
+  # Postgres for Open WebUI (primary database for application data)
+  #################################################################
+  postgres:
+    image: postgres:17-alpine
+    container_name: ${COMPANY_NAME:-local}-openwebui-postgres
+    restart: unless-stopped
+    networks:
+      - hugo-network
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./config/postgresql.conf:/etc/postgresql/postgresql.conf:ro
+    environment:
+      - POSTGRES_DB=${POSTGRES_DB:-openwebui}
+      - POSTGRES_USER=${POSTGRES_USER:-openwebui}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+    env_file:
+      - .env.base
+    ports:
+      - "${POSTGRES_PORT:-5433}:5432"
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${POSTGRES_USER:-openwebui} && psql -U ${POSTGRES_USER:-openwebui} -d ${POSTGRES_DB:-openwebui} -c 'SELECT 1' > /dev/null 2>&1",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+    command: ["postgres", "-c", "config_file=/etc/postgresql/postgresql.conf"]
+
+  #################################################################
+  # Redis for Open WebUI (caching, session management, etc.)
+  #################################################################
+  redis:
+    image: redis:8.2-alpine
+    container_name: ${COMPANY_NAME:-local}-openwebui-redis
+    restart: unless-stopped
+    networks:
+      - hugo-network
+    volumes:
+      - redis-data:/data
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD}"]
+    environment:
+      - REDIS_PASSWORD=${REDIS_PASSWORD}
+    env_file:
+      - .env.base
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 30s
+
+  ###############################################################
+  # S3 object store (SeaweedFS): Open WebUI uploads and Langfuse events
+  ###############################################################
+  seaweedfs:
+    image: chrislusf/seaweedfs:4.48
+    container_name: ${COMPANY_NAME:-local}-openwebui-seaweedfs
+    restart: unless-stopped
+    networks:
+      - hugo-network
+    volumes:
+      - seaweedfs-data:/data
+    ports:
+      - "${SEAWEEDFS_S3_PORT:-8333}:8333"
+    env_file:
+      - .env.base
+    command: >
+      server -dir=/data -s3 -s3.port=8333
+      -master.volumeSizeLimitMB=${SEAWEEDFS_VOLUME_SIZE_LIMIT_MB:-1024}
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8333/status"]
+      interval: 30s
+      timeout: 20s
+      retries: 3
+      start_period: 30s
+
+  # Registers the S3 identities and creates the buckets
+  seaweedfs-init:
+    image: chrislusf/seaweedfs:4.48
+    container_name: ${COMPANY_NAME:-local}-openwebui-seaweedfs-init
+    networks:
+      - hugo-network
+    depends_on:
+      seaweedfs:
+        condition: service_healthy
+    environment:
+      - S3_ACCESS_KEY_ID=openwebui
+      - S3_SECRET_ACCESS_KEY=${S3_SECRET_ACCESS_KEY}
+      - S3_BUCKET_NAME=openwebui-files
+      - LANGFUSE_S3_ACCESS_KEY_ID=langfuse
+      - LANGFUSE_S3_SECRET_ACCESS_KEY=${LANGFUSE_S3_SECRET_ACCESS_KEY}
+      - LANGFUSE_S3_BUCKET_NAME=langfuse
+    env_file:
+      - .env.base
+    # `weed shell` cannot tell whether the setup worked: with the master
+    # unreachable it prints nothing and exits 0, and for a bucket that already
+    # exists - the normal case, since this runs on every `up` - it exits 1. So
+    # every call is best effort, and signed S3 requests as each identity
+    # decide: HEAD on a bucket answers 200 only when identity, secret, bucket
+    # and grant all line up, which is what every upload needs.
+    # The s3.configure output is not printed: it contains the secret.
+    entrypoint: >
+      /bin/sh -c "
+      set -e;
+      MASTER=${COMPANY_NAME:-local}-openwebui-seaweedfs:9333;
+      S3=http://${COMPANY_NAME:-local}-openwebui-seaweedfs:8333;
+      if [ -z \"$${S3_SECRET_ACCESS_KEY}\" ] || [ -z \"$${LANGFUSE_S3_SECRET_ACCESS_KEY}\" ]; then
+      echo 'FATAL: S3_SECRET_ACCESS_KEY and LANGFUSE_S3_SECRET_ACCESS_KEY must both be set. SeaweedFS rejects an identity without a secret. Check .env.base.' >&2;
+      exit 1;
+      fi;
+      configure() {
+      echo \"s3.configure -user=$$1 -access_key=$$1 -secret_key=$$2 -buckets=$$3 -actions=$$4 -apply\" | weed shell -master=$$MASTER > /dev/null 2>&1 || true;
+      };
+      configure $${S3_ACCESS_KEY_ID} $${S3_SECRET_ACCESS_KEY} $${S3_BUCKET_NAME} Read,Write,List,Tagging;
+      configure $${LANGFUSE_S3_ACCESS_KEY_ID} $${LANGFUSE_S3_SECRET_ACCESS_KEY} $${LANGFUSE_S3_BUCKET_NAME} Read,Write,List,Tagging;
+      echo \"s3.bucket.create -name $${S3_BUCKET_NAME}\" | weed shell -master=$$MASTER 2>&1 || true;
+      echo \"s3.bucket.create -name $${LANGFUSE_S3_BUCKET_NAME}\" | weed shell -master=$$MASTER 2>&1 || true;
+      probe() {
+      curl -s --max-time 3 -o /dev/null -w '%{http_code}' -I --aws-sigv4 'aws:amz:us-east-1:s3' -u \"$$1:$$2\" \"$$S3/$$3\" || true;
+      };
+      for i in $$(seq 1 30); do
+      OWUI=$$(probe $${S3_ACCESS_KEY_ID} $${S3_SECRET_ACCESS_KEY} $${S3_BUCKET_NAME});
+      LF=$$(probe $${LANGFUSE_S3_ACCESS_KEY_ID} $${LANGFUSE_S3_SECRET_ACCESS_KEY} $${LANGFUSE_S3_BUCKET_NAME});
+      [ \"$$OWUI\" = 200 ] && [ \"$$LF\" = 200 ] && { echo 'SeaweedFS ready: identities configured, buckets present (private by default).'; exit 0; };
+      sleep 1;
+      done;
+      echo \"FATAL: S3 HEAD answered $$OWUI for Open WebUI and $$LF for Langfuse. Uploads would fail. Is SeaweedFS reachable at $$S3?\" >&2;
+      exit 1;
+      "
+
+  ##################################################################
+  # N8N for Open WebUI Workflow Automation (optional, can be used for automating tasks like data ingestion, etc.)
+  ###################################################################
+  n8n:
+    image: n8nio/n8n:${N8N_IMAGE_TAG:-1.122.4}
+    container_name: ${COMPANY_NAME:-local}-n8n
+    restart: unless-stopped
+    networks:
+      - hugo-network
+    volumes:
+      - n8n-data:/home/node/.n8n
+    ports:
+      - "${N8N_PORT:-5678}:5678"
+    environment:
+      - N8N_HOST=${N8N_HOST:-localhost}
+      - N8N_PORT=${N8N_PORT:-5678}
+      - N8N_PROTOCOL=${N8N_PROTOCOL:-http}
+      - WEBHOOK_URL=${N8N_WEBHOOK_URL:-http://localhost:5678}
+      - N8N_ENCRYPTION_KEY=${N8N_ENCRYPTION_KEY}
+      - N8N_USER_MANAGEMENT_JWT_SECRET=${N8N_USER_MANAGEMENT_JWT_SECRET}
+      - N8N_BASIC_AUTH_ACTIVE=${N8N_BASIC_AUTH_ACTIVE:-false}
+      - N8N_BASIC_AUTH_USER=${N8N_BASIC_AUTH_USER:-admin}
+      - N8N_BASIC_AUTH_PASSWORD=${N8N_BASIC_AUTH_PASSWORD}
+      - GENERIC_TIMEZONE=${N8N_TIMEZONE:-Europe/Berlin}
+      - TZ=${N8N_TIMEZONE:-Europe/Berlin}
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:5678/healthz"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+  ###############################################################
+  # Bookstack
+  ################################################################
+  bookstack-db:
+    image: mariadb:${BOOKSTACK_DB_IMAGE_TAG:-11}
+    container_name: ${COMPANY_NAME:-local}-bookstack-db
+    restart: unless-stopped
+    ports:
+      - 3306:3306
+    networks:
+      - hugo-network
+    volumes:
+      - bookstack-db-data:/var/lib/mysql
+    environment:
+      - MYSQL_ROOT_PASSWORD=${BOOKSTACK_DB_ROOT_PASSWORD}
+      - MYSQL_DATABASE=${BOOKSTACK_DB_DATABASE:-bookstack}
+      - MYSQL_USER=${BOOKSTACK_DB_USER:-bookstack}
+      - MYSQL_PASSWORD=${BOOKSTACK_DB_PASSWORD}
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  # Bookstack Wiki Application
+  bookstack:
+    image: lscr.io/linuxserver/bookstack:${BOOKSTACK_IMAGE_TAG:-25.02.3}
+    container_name: ${COMPANY_NAME:-local}-bookstack
+    restart: unless-stopped
+    depends_on:
+      bookstack-db:
+        condition: service_healthy
+    networks:
+      - hugo-network
+    volumes:
+      - bookstack-data:/config
+    ports:
+      - "${BOOKSTACK_PORT:-6875}:80"
+    environment:
+      - PUID=${BOOKSTACK_PUID:-1000}
+      - PGID=${BOOKSTACK_PGID:-1000}
+      - TZ=${BOOKSTACK_TZ:-Europe/Berlin}
+      - APP_URL=${BOOKSTACK_APP_URL:-http://localhost:${BOOKSTACK_PORT:-6875}}
+      - DB_HOST=${COMPANY_NAME:-local}-bookstack-db
+      - DB_PORT=3306
+      - DB_DATABASE=${BOOKSTACK_DB_DATABASE:-bookstack}
+      - DB_USERNAME=${BOOKSTACK_DB_USER:-bookstack}
+      - DB_PASSWORD=${BOOKSTACK_DB_PASSWORD}
+      - APP_DEFAULT_DARK_MODE=${BOOKSTACK_DEFAULT_DARK_MODE:-false}
+      - APP_LANG=${BOOKSTACK_APP_LANG:-de}
+      - APP_KEY=${BOOKSTACK_APP_KEY}
+      # OIDC SSO (Keycloak) - set AUTH_METHOD=oidc in .env.bookstack to enable
+      - AUTH_METHOD=${BOOKSTACK_AUTH_METHOD:-standard}
+      - AUTH_AUTO_INITIATE=${BOOKSTACK_AUTH_AUTO_INITIATE:-false}
+      - OIDC_NAME=${BOOKSTACK_OIDC_NAME:-Keycloak}
+      - OIDC_DISPLAY_NAME_CLAIMS=name
+      - OIDC_CLIENT_ID=${BOOKSTACK_OIDC_CLIENT_ID:-bookstack}
+      - OIDC_CLIENT_SECRET=${BOOKSTACK_OIDC_CLIENT_SECRET:-}
+      - OIDC_ISSUER=${BOOKSTACK_OIDC_ISSUER:-}
+      - OIDC_ISSUER_DISCOVER=true
+      - OIDC_END_SESSION_ENDPOINT=true
+      # OIDC Group Sync (maps Keycloak groups to BookStack roles)
+      - OIDC_USER_TO_GROUPS=${BOOKSTACK_OIDC_USER_TO_GROUPS:-true}
+      - OIDC_GROUPS_CLAIM=${BOOKSTACK_OIDC_GROUPS_CLAIM:-groups}
+      - OIDC_REMOVE_FROM_GROUPS=${BOOKSTACK_OIDC_REMOVE_FROM_GROUPS:-false}
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:80/status"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+  ##############################
+  # Open Terminal
+  ##############################
+  open-terminal:
+    image: ghcr.io/open-webui/open-terminal:${OPEN_TERMINAL_IMAGE_TAG:-0.11.34}
+    container_name: ${COMPANY_NAME:-local}-hugo-open-terminal
+    restart: unless-stopped
+    networks:
+      - hugo-network
+    ports:
+      - "${OPEN_TERMINAL_PORT:-8002}:8000"
+    volumes:
+      - open-terminal-home-data:/home
+    environment:
+      - OPEN_TERMINAL_MULTI_USER=true
+      - OPEN_TERMINAL_API_KEY=${OPEN_TERMINAL_API_KEY}
+      # Restrict CORS to OWUI origin only (not public)
+      - OPEN_TERMINAL_CORS_ALLOWED_ORIGINS=${CORS_ALLOW_ORIGIN:-${WEBUI_URL:-http://localhost:${OPENWEBUI_PORT:-3000}}}
+    cap_add:
+      - NET_ADMIN
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 256m

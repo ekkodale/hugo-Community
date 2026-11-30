@@ -1,0 +1,1 @@
+"""SharePoint integration package."""

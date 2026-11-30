@@ -1,0 +1,22 @@
+# Deployed Airflow/DAG runtime dependencies for the base image (Dockerfile).
+#
+# This is the SINGLE source of truth for what the per-source DAGs need at
+# runtime in a deployed stack. It is deliberately distinct from pyproject.toml:
+# pyproject carries the richer local/dev & test set (e.g. full `docling`, pytest,
+# mypy, python-dotenv), whereas in deployment document conversion runs against the
+# Docling SERVER, so only `docling-core[chunking]` (models/chunking helpers) is
+# needed here.
+#
+# Airflow itself is provided by the apache/airflow base image and is NOT listed.
+#
+# Keep in sync with the actual imports of src/data_ingestion/dags/**: the
+# `tests/unit/test_dag_runtime_dependencies.py` guard fails CI if a DAG imports a
+# third-party package that is not declared here (prevents a silent ImportError
+# that would otherwise only surface at DAG-parse time in production).
+httpx>=0.27.0
+pydantic>=2.10.0
+qdrant-client>=1.16.2
+docling-core[chunking]>=2.0.0
+tiktoken>=0.12.0
+requests>=2.32.0
+tenacity>=8.0.0

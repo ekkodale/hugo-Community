@@ -1,0 +1,40 @@
+# HUGO Data Ingestion - per-source DAG image
+#
+# A tiny (busybox, < 5 MB) image that carries the DAG files of ONE data source,
+# assembled into a self-contained Python package (the source's pipeline plus a
+# private copy of the shared core/tasks/config, with imports re-rooted under the
+# <source> package). At stack startup a loader container copies /dags/<source>
+# into the shared /opt/airflow/dags volume (create/delete logic: see
+# scripts/dag-loader-entrypoint.sh).
+#
+# Decoupling the DAGs from the heavy airflow-base image means a DAG change
+# rebuilds only this ~seconds-to-build image, never the base.
+#
+# Build (context = data-ingestion):
+#   docker build -f Dockerfile.dags --build-arg SOURCE=bookstack -t dags-bookstack .
+# Valid SOURCE values: bookstack | sharepoint
+
+# ---- Stage 1: assemble the self-contained <source> package ----
+FROM python:3.13-alpine AS assembler
+ARG SOURCE
+WORKDIR /build
+COPY scripts/assemble_dags.py ./scripts/assemble_dags.py
+COPY src/data_ingestion/dags/ ./dags/
+RUN test -n "$SOURCE" || { echo "ERROR: --build-arg SOURCE=<source> is required" >&2; exit 1; }
+RUN python scripts/assemble_dags.py --source "$SOURCE" --src ./dags --out /out
+
+# ---- Stage 2: minimal runtime image (< 5 MB) ----
+FROM busybox:1.36.1-musl
+ARG SOURCE
+LABEL org.opencontainers.image.title="hugo-dags-${SOURCE}" \
+      org.opencontainers.image.description="HUGO Airflow DAG files for the ${SOURCE} data source"
+
+# The assembled package lives at /dags/<source>; the loader copies it into the
+# shared Airflow dags volume at runtime.
+COPY --from=assembler /out/${SOURCE} /dags/${SOURCE}
+
+# Loader entrypoint: create/delete the source's subtree in the shared
+# dags volume. DAG_SOURCE tells the script which subtree it owns.
+COPY --chmod=0755 scripts/dag-loader-entrypoint.sh /usr/local/bin/dag-loader
+ENV DAG_SOURCE=${SOURCE}
+ENTRYPOINT ["/usr/local/bin/dag-loader"]

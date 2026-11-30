@@ -1,0 +1,33 @@
+# LiteLLM Configuration Example
+# For more detailed information on centralized credential management, visit:
+# https://docs.litellm.ai/docs/proxy/configs#centralized-credential-management
+
+# Example credential configuration (uncomment and modify as needed)
+# credential_list:
+#   - credential_name: example_credentials
+#     credential_values:
+#       api_key: "os.environ/YOUR_API_KEY"
+#       api_base: "os.environ/YOUR_API_BASE"
+#     credential_info:
+#       description: "Example credentials for your provider"
+
+# Example model configuration (uncomment and modify as needed)
+# model_list:
+#   - model_name: your-model-name
+#     litellm_params:
+#       model: provider/model-name
+#       litellm_credential_name: example_credentials
+
+litellm_settings:
+    drop_params: True
+
+general_settings:
+    database_url: "os.environ/LITELLM_DATABASE_URL"
+
+models:
+    - model_name: "huggingface/Qwen/Qwen3-Embedding-0.6B"
+      model_id: "Qwen/Qwen3-Embedding-0.6B"
+      api_base: "http://hf-embedding-inference:80"
+      api_key: "your-api-key-here" # not needed but litellm requires it to identify as an API-based model
+      provider: "huggingface"
+      type: "embedding"

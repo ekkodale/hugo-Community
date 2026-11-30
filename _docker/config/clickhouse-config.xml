@@ -1,0 +1,8 @@
+<clickhouse>
+    <listen_host>0.0.0.0</listen_host>
+    <logger>
+        <level>warning</level>
+        <console>true</console>
+    </logger>
+    <display_name>Langfuse ClickHouse</display_name>
+</clickhouse>

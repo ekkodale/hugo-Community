@@ -1,0 +1,110 @@
+# HUGO MCP Server Stack
+# Usage: docker compose --env-file .env.mcp -f docker-compose.mcp.yml up -d
+#
+# Provides:
+# - Hugo MCP Server (Streamable HTTP, MCP Protocol)
+#
+# From the host:                http://localhost:${MCP_SERVER_PORT:-8090}/mcp
+# From Open WebUI (in Docker):  http://${COMPANY_NAME:-local}-hugo-mcp:8090/mcp
+# Health endpoint:              http://localhost:${MCP_SERVER_PORT:-8090}/health
+#
+# NOTE: Open WebUI connects over the shared `hugo-network`, NOT via localhost —
+#       a container cannot reach the published host port of a sibling container.
+#       Use the container hostname above when adding the connection in OWUI.
+#       `hugo-network` is created by docker-compose.base.yml; bring that stack up
+#       first (or the network must already exist).
+
+name: hugo-community
+
+networks:
+  # Shared with the base stack (Open WebUI and Keycloak live here). Declared
+  # external so we attach to the existing network rather than creating a second,
+  # isolated one.
+  hugo-network:
+    external: true
+    name: hugo-community_hugo-network
+
+services:
+  ###############################################################
+  # Hugo MCP Server
+  # NOTE: Always pin MCP_IMAGE_TAG to a specific version (e.g. 0.1.0).
+  #       Do NOT use 'latest' in production deployments.
+  ###############################################################
+  hugo-mcp:
+    build:
+      context: ../mcp/hugo-mcp
+    image: hugo-mcp:${MCP_IMAGE_TAG:-0.1.0}
+    container_name: ${COMPANY_NAME:-local}-hugo-mcp
+    restart: unless-stopped
+    networks:
+      - hugo-network
+    ports:
+      - "${MCP_SERVER_PORT:-8090}:8090"
+    environment:
+      # Server
+      - MCP_SERVER_NAME=${MCP_SERVER_NAME:-hugo}
+      - MCP_SERVER_HOST=0.0.0.0
+      - MCP_SERVER_PORT=8090
+      - MCP_TRANSPORT=${MCP_TRANSPORT:-streamable-http}
+
+      # Authentication
+      - MCP_AUTH_MODE=${MCP_AUTH_MODE:-apikey}
+      - MCP_API_KEY=${MCP_API_KEY:-}
+      # Required: the public URL clients connect to, which is advertised verbatim
+      # in the RFC 9728 metadata. No localhost fallback — a wrong value here breaks
+      # OAuth resource/audience binding, so compose refuses to start until it is set (see .env.mcp.example).
+      - MCP_PUBLIC_URL=${MCP_PUBLIC_URL:?set MCP_PUBLIC_URL in .env.mcp to the URL clients use to reach this server}
+      - MCP_TRUST_PROXY_HEADERS=${MCP_TRUST_PROXY_HEADERS:-false}
+      - MCP_RATE_LIMIT_MAX_FAILURES=${MCP_RATE_LIMIT_MAX_FAILURES:-10}
+      - MCP_RATE_LIMIT_WINDOW_SECONDS=${MCP_RATE_LIMIT_WINDOW_SECONDS:-60}
+      - MCP_RATE_LIMIT_BLOCK_SECONDS=${MCP_RATE_LIMIT_BLOCK_SECONDS:-300}
+      - KEYCLOAK_URL=${KEYCLOAK_URL:-}
+      - KEYCLOAK_REALM=${KEYCLOAK_REALM:-}
+      - KEYCLOAK_CLIENT_ID=${KEYCLOAK_CLIENT_ID:-}
+      - KEYCLOAK_AUDIENCE=${KEYCLOAK_AUDIENCE:-}
+      - OIDC_DISCOVERY_TIMEOUT_SECONDS=${OIDC_DISCOVERY_TIMEOUT_SECONDS:-5}
+
+      # Tools to enable (JSON array). Default empty so an auth-only setup boots
+      # cleanly; set MCP_TOOLS in your .env (see .env.mcp.example) to enable tools.
+      - MCP_TOOLS=${MCP_TOOLS:-}
+      # Optional override for the search_knowledge tool description (the text the
+      # LLM reads). Leave unset to use the built-in default. For a multi-line
+      # value, define it in .env.mcp using a YAML block scalar rather than here.
+      - SEARCH_KNOWLEDGE_DESCRIPTION=${SEARCH_KNOWLEDGE_DESCRIPTION:-}
+
+      # LiteLLM
+      - LITELLM_BASE_URL=${LITELLM_BASE_URL:-}
+      - LITELLM_API_KEY=${LITELLM_API_KEY:-}
+      - EMBEDDING_MODEL=${EMBEDDING_MODEL:-text-embedding-3-large}
+      - LITELLM_TIMEOUT_SECONDS=${LITELLM_TIMEOUT_SECONDS:-30}
+
+      # Qdrant
+      - QDRANT_URL=${QDRANT_URL:-}
+      - QDRANT_API_KEY=${QDRANT_API_KEY:-}
+      - QDRANT_COLLECTION_NAME=${QDRANT_COLLECTION_NAME:-}
+      - QDRANT_RESULTS_LIMIT=${QDRANT_RESULTS_LIMIT:-10}
+      - QDRANT_SCORE_THRESHOLD=${QDRANT_SCORE_THRESHOLD:-}
+    env_file:
+      - .env.mcp
+    healthcheck:
+      # The server always binds 8090 inside the container (MCP_SERVER_PORT=8090
+      # above; the host-side mapping is what varies). Probe 8090 directly.
+
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request;
+            urllib.request.urlopen('http://localhost:8090/health', timeout=5)",
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+
+# Keycloak is NOT part of this stack. For development/evaluation, reuse the base
+# stack's Keycloak on the shared hugo-network (its 'hugo' realm carries the MCP
+# OAuth clients); for production, connect to an externally operated Keycloak.
+# Point the server at it via KEYCLOAK_URL in .env.mcp.
+

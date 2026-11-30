@@ -1,0 +1,49 @@
+# LiteLLM Configuration Example
+# For more detailed information on centralized credential management, visit:
+# https://docs.litellm.ai/docs/proxy/configs#centralized-credential-management
+
+# Example credential configuration (modify as needed)
+credential_list:
+    - credential_name: llm_credentials
+      credential_values:
+          api_key: "os.environ/AZURE_API_KEY"
+          api_base: "os.environ/AZURE_API_BASE"
+      credential_info:
+          description: "Example credentials for Azure API access. Replace with your API key references."
+    - credential_name: embedding_credentials
+      credential_values:
+          api_key: "os.environ/AZURE_EMBEDDING_API_KEY"
+          api_base: "os.environ/AZURE_EMBEDDING_API_BASE"
+      credential_info:
+          description: "Example credentials for embedding model access. Replace with your API key references."
+    - credential_name: additional_model_credentials
+      credential_values:
+          api_key: "os.environ/AZURE_ADDITIONAL_MODEL_API_KEY"
+          api_base: "os.environ/AZURE_ADDITIONAL_MODEL_API_BASE"
+      credential_info:
+          description: "Example credentials for additional model access. Replace with your API key references."
+
+# Example model configuration (modify as needed)
+model_list:
+    - model_name: text-embedding-3-large
+      litellm_params:
+          model: azure/text-embedding-3-large
+          litellm_credential_name: embedding_credentials
+      model_info:
+          mode: embedding
+    - model_name: gpt-4.1
+      litellm_params:
+          model: azure/gpt-4.1
+          litellm_credential_name: llm_credentials
+    - model_name: gpt-5.4
+      litellm_params:
+          model: azure/gpt-5.4
+          litellm_credential_name: llm_credentials
+
+litellm_settings:
+    drop_params: True
+    success_callback: ["langfuse"]
+    failure_callback: ["langfuse"]
+
+general_settings:
+    database_url: "os.environ/LITELLM_DATABASE_URL"

@@ -1,0 +1,12 @@
+# OpenTelemetry Test Script Dependencies
+# Install: pip install -r requirements-otel-test.txt
+
+# OpenTelemetry SDK and API
+opentelemetry-api>=1.21.0
+opentelemetry-sdk>=1.21.0
+
+# OTLP Exporter (HTTP protocol)
+opentelemetry-exporter-otlp-proto-http>=1.21.0
+
+# Optional: gRPC exporter (if preferred over HTTP)
+# opentelemetry-exporter-otlp-proto-grpc>=1.21.0
